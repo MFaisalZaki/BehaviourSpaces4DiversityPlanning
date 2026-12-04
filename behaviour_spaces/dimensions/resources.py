@@ -1,5 +1,5 @@
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension, options
-from behaviour_diversity_counter.dimensions.declarations import parse_declarations
+from behaviour_spaces.dimensions.base import BehaviourDimension, options
+from behaviour_spaces.dimensions.declarations import parse_declarations
 
 
 def _declared_resources(task, addinfo):

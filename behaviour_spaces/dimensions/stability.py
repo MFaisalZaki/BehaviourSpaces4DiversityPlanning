@@ -1,4 +1,4 @@
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension
+from behaviour_spaces.dimensions.base import BehaviourDimension
 
 #: Joins the action strings inside the token. ' $$ ' separates dimensions, so
 #: it cannot also separate actions within this one.

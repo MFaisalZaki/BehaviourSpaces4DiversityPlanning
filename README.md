@@ -1,4 +1,4 @@
-# Behaviour Diversity Counter
+# Behaviour Spaces
 
 A library that tells plans apart by what they *do* rather than by the actions they
 contain, and measures and selects for diversity on that basis.
@@ -32,8 +32,8 @@ whose preconditions fail raises `InapplicablePlanError` rather than being counte
 ## Contents
 
 ```
-behaviour_diversity_counter/
-  behaviour_diversity_counter.py   BehaviourDiversityCounter: the indicators and extract
+behaviour_spaces/
+  behaviour_space.py               BehaviourSpace: the indicators and extract
   simulation.py                    replaying a plan: its state trace and cost
   dimensions/
     base.py                        BehaviourDimension, the interface every dimension implements
@@ -47,7 +47,7 @@ behaviour_diversity_counter/
     stability.py                   stability
 ```
 
-The package exports `BehaviourDiversityCounter`, `InapplicablePlanError`, `plan_cost`,
+The package exports `BehaviourSpace`, `InapplicablePlanError`, `plan_cost`,
 `dimensions_map` and `DEFAULT_KAPPA`.
 
 ## Install
@@ -64,7 +64,7 @@ Python 3.10 to 3.13.
 ```python
 from unified_planning.shortcuts import *
 from unified_planning.plans import SequentialPlan, ActionInstance
-from behaviour_diversity_counter import BehaviourDiversityCounter
+from behaviour_spaces import BehaviourSpace
 
 # A task: deliver to l1 and l2 using truck tr1.
 Location, Truck = UserType('Location'), UserType('Truck')
@@ -103,39 +103,39 @@ l1_first = plan((move, (tr1, l0, l1)), (drop, (tr1, l1)),
 l2_first = plan((move, (tr1, l0, l2)), (drop, (tr1, l2)),
                 (move, (tr1, l2, l1)), (drop, (tr1, l1)))
 
-counter = BehaviourDiversityCounter(task, [('go', None)])
+space = BehaviourSpace(task, [('go', None)])
 plans = [l1_first, l2_first]
 
-counter.b_coverage(plans)   # 2
-counter.behaviours(plans)   # {'go:delivered(l1)->delivered(l2)',
-                            #  'go:delivered(l2)->delivered(l1)'}
-counter.b_maxsum(plans)     # 1.0 -- one pair of behaviours, fully reordered
-counter.b_maxmin(plans)     # 1.0 -- with one pair, the min and the sum coincide
-counter.b_novelty(plans)    # 1.0 -- and so does the mean nearest-neighbour distance
-counter.extract(plans, k=1) # one plan, covering one behaviour
+space.b_coverage(plans)   # 2
+space.behaviours(plans)   # {'go:delivered(l1)->delivered(l2)',
+                          #  'go:delivered(l2)->delivered(l1)'}
+space.b_maxsum(plans)     # 1.0 -- one pair of behaviours, fully reordered
+space.b_maxmin(plans)     # 1.0 -- with one pair, the min and the sum coincide
+space.b_novelty(plans)    # 1.0 -- and so does the mean nearest-neighbour distance
+space.extract(plans, k=1) # one plan, covering one behaviour
 ```
 
 Both plans cost the same and use the same truck, so under `('cb', None)` or `('ru', ...)`
 alone they would collapse to a single behaviour. The dimensions you pick *are* the
 definition of diversity for your problem.
 
-## Constructing the counter
+## Constructing the behaviour space
 
 ```python
-BehaviourDiversityCounter(task, dimensions, trace_cache=None)
+BehaviourSpace(task, dimensions, trace_cache=None)
 ```
 
 | argument | meaning |
 | --- | --- |
 | `task` | the `unified_planning` `Problem` the plans were built for |
 | `dimensions` | an iterable of `(dimension_key, addinfo)` pairs, see below |
-| `trace_cache` | optional `{id(plan): (states, cost)}` mapping shared between counters over the same task, so a plan is simulated once across all of them |
+| `trace_cache` | optional `{id(plan): (states, cost)}` mapping shared between behaviour spaces over the same task, so a plan is simulated once across all of them |
 
 Each pair is one **feature**: a dimension, its extracting function and a per-dimension
 dissimilarity in `[0, 1]`. The key names all three; the `addinfo` carries whatever the
 dimension needs. An unknown key raises `ValueError`.
 
-The counter holds no plan set. Every indicator and `extract` take any iterable of
+A `BehaviourSpace` holds no plan set. Every indicator and `extract` take any iterable of
 `SequentialPlan`. Each plan is replayed once through a `SequentialSimulator`, each
 dimension turns the state trace into one token, and the tokens are joined with ` $$ `
 into one behaviour string, attached to the plan as `plan.behaviour` and cached by plan
@@ -214,7 +214,7 @@ the mean of those per-dimension dissimilarities:
 
     ψ_M(π, π') = (1/n) · Σᵢ ψᵢ(extractᵢ(π), extractᵢ(π'))
 
-Each `ψᵢ` lies in `[0, 1]`, so `ψ_M` does too. `counter.dissimilarity(plan, plan')`
+Each `ψᵢ` lies in `[0, 1]`, so `ψ_M` does too. `space.dissimilarity(plan, plan')`
 returns it. A plan enters `ψ_M` only through its behaviour, so two plans with the same
 behaviour are at distance `0` and every indicator but B-Coverage evaluates `ψ_M` once per
 pair of distinct behaviours. Inside each dimension, `ψᵢ` reads its own token out of the
@@ -234,29 +234,23 @@ two behaviour strings:
 ## Extracting diverse subsets
 
 ```python
-counter.extract(plans, k, indicator='bcoverage', kappa=3)
+space.extract(plans, k, indicator='bcoverage')
 ```
 
-Selects `k` plans from the pool for the chosen indicator, one of `'bcoverage'`,
-`'bmaxsum'`, `'bmaxmin'` or `'bnovelty'`. `k` plans come back whenever the pool holds that
-many.
+Selects `k` plans from the pool for the chosen indicator, `'bcoverage'` or `'bmaxsum'`,
+the two the paper gives a selection function for. `k` plans come back whenever the pool
+holds that many.
 
 - `'bcoverage'` (the paper's Algorithm 2) takes one plan per behaviour, in the order the
   behaviours first appear. It reads no dissimilarity.
 - `'bmaxsum'` (Algorithm 3) opens on the two behaviours farthest apart, then repeatedly
   adds the behaviour whose dissimilarities to the selection sum highest.
-- `'bmaxmin'` and `'bnovelty'` run Algorithm 3 with B-MaxMin or B-Novelty in place of the
-  sum: the behaviour whose smallest dissimilarity to the selection is largest, or the one
-  maximising B-Novelty over the selection plus it. The paper gives no selection function
-  for these two.
 
-Under every rule a behaviour is represented by the cheapest plan in the pool exhibiting
+Under both rules a behaviour is represented by the cheapest plan in the pool exhibiting
 it, and only behaviours new to the selection are ranked. Once every behaviour is held,
 the remaining slots are filled with the cheapest remaining plans, as in the last lines
-of Algorithms 2 and 3. B-MaxMin and
-B-Novelty are not monotone: adding a plan can lower them. The selection still returns
-the `k` plans the greedy picks, and the indicator reported for the returned set shows any
-fall.
+of Algorithms 2 and 3. B-MaxMin and B-Novelty are computed by `b_maxmin` and
+`b_novelty` on any set, but have no selection rule.
 
 Ties are broken by the lowest plan index in pool order, everywhere. Scores agreeing to
 nine decimals count as tied, so that floating-point noise in the order of summation does

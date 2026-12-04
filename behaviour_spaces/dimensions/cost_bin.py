@@ -1,7 +1,7 @@
 from fractions import Fraction
 
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension, options
-from behaviour_diversity_counter.simulation import plan_cost
+from behaviour_spaces.dimensions.base import BehaviourDimension, options
+from behaviour_spaces.simulation import plan_cost
 
 
 class CostBinDimension(BehaviourDimension):

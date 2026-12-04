@@ -8,14 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from behaviour_diversity_counter import BehaviourDiversityCounter
-from behaviour_diversity_counter.dimensions.goal_predicate_ordering import GoalPredicatesOrderingDimension
-from behaviour_diversity_counter.dimensions.resources import ResourceCountDimension
+from behaviour_spaces import BehaviourSpace
+from behaviour_spaces.dimensions.goal_predicate_ordering import GoalPredicatesOrderingDimension
+from behaviour_spaces.dimensions.resources import ResourceCountDimension
 
 
 def counter(rovers):
     task = SimpleNamespace(all_objects=[SimpleNamespace(name=f'r{i}') for i in range(rovers)], goals=[])
-    c = BehaviourDiversityCounter.__new__(BehaviourDiversityCounter)
+    c = BehaviourSpace.__new__(BehaviourSpace)
     c.task, c._trace_cache = task, None
     c._behaviour_cache, c._cost_cache, c._dissimilarity_cache = {}, {}, {}
     rc = {'resources': [f'(:resource r{i} 0 1 1)' for i in range(rovers)], 'min-count': 1}
@@ -83,7 +83,7 @@ def test_section_5_3_table_8(k, coverage, maxsum):
     assert names(c.extract(pool, k, 'bmaxsum')) == maxsum
 
 
-@pytest.mark.parametrize('indicator', ['bcoverage', 'bmaxsum', 'bmaxmin', 'bnovelty'])
+@pytest.mark.parametrize('indicator', ['bcoverage', 'bmaxsum'])
 def test_cheapest_representative_and_cheapest_fill(indicator):
     """Algs. 2 and 3: a behaviour enters through its cheapest plan, and spare
     slots go to the cheapest remaining plans rather than to pool order."""
@@ -92,3 +92,10 @@ def test_cheapest_representative_and_cheapest_fill(indicator):
                  costs={'e1': 12, 'e2': 11, 'e3': 14, 'e4': 13, 'e5': 10})
     assert names(c.extract(pool, 2, indicator)) == ['e4', 'e5']
     assert names(c.extract(pool, 3, indicator)) == ['e2', 'e4', 'e5']
+
+
+@pytest.mark.parametrize('indicator', ['bmaxmin', 'bnovelty'])
+def test_no_selection_outside_the_paper(indicator):
+    c = counter(2)
+    with pytest.raises(ValueError):
+        c.extract(plans(c, ('a', 1, 'RSI')), 1, indicator)

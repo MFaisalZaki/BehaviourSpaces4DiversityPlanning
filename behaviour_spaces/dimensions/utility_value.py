@@ -2,7 +2,7 @@ import re
 from collections import defaultdict
 from fractions import Fraction
 
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension
+from behaviour_spaces.dimensions.base import BehaviourDimension
 
 #: ``<goal>=<value>`` items of the token payload. Goal expressions may hold
 #: commas ('at(tr1, l0)'), so the split anchors on the numeric value instead.

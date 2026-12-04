@@ -1,19 +1,15 @@
-import math
-
 import numpy as np
-
-from functools import partial
 
 from unified_planning.shortcuts import SequentialSimulator
 
-from behaviour_diversity_counter.simulation import InapplicablePlanError, simulate
-from behaviour_diversity_counter.dimensions.goal_predicate_ordering import GoalPredicatesOrderingDimension
-from behaviour_diversity_counter.dimensions.cost_bound_makespan_optimal import MakespanOptimalCostDimension
-from behaviour_diversity_counter.dimensions.resources import ResourceCountDimension, ResourceUsedDimension
-from behaviour_diversity_counter.dimensions.cost_bin import CostBinDimension
-from behaviour_diversity_counter.dimensions.utility_value import UtilityValueDimension
-from behaviour_diversity_counter.dimensions.functions import NumericFunctionDimension
-from behaviour_diversity_counter.dimensions.stability import StabilityDimension
+from behaviour_spaces.simulation import InapplicablePlanError, simulate
+from behaviour_spaces.dimensions.goal_predicate_ordering import GoalPredicatesOrderingDimension
+from behaviour_spaces.dimensions.cost_bound_makespan_optimal import MakespanOptimalCostDimension
+from behaviour_spaces.dimensions.resources import ResourceCountDimension, ResourceUsedDimension
+from behaviour_spaces.dimensions.cost_bin import CostBinDimension
+from behaviour_spaces.dimensions.utility_value import UtilityValueDimension
+from behaviour_spaces.dimensions.functions import NumericFunctionDimension
+from behaviour_spaces.dimensions.stability import StabilityDimension
 
 dimensions_map = {
     'go': GoalPredicatesOrderingDimension,
@@ -64,7 +60,7 @@ def best_index(scores):
     return int(np.argmax(np.round(scores, TIE_DECIMALS)))
 
 
-class BehaviourDiversityCounter:
+class BehaviourSpace:
     """A diversity model over one task, and the paper's four indicators on it.
 
     ``dimensions`` is an iterable of ``(key, addinfo)`` pairs, one feature
@@ -82,8 +78,8 @@ class BehaviourDiversityCounter:
 
     def __init__(self, task, dimensions, trace_cache=None):
         """``trace_cache`` is an optional ``{id(plan): (states, cost)}`` mapping
-        shared between counters over the same task: a plan is simulated by
-        whichever counter meets it first and replayed by none of the others.
+        shared between behaviour spaces over the same task: a plan is simulated by
+        whichever one meets it first and replayed by none of the others.
         The caller keeps the plans alive, as the mapping is keyed by identity.
         """
         dimensions = list(dimensions)
@@ -138,7 +134,7 @@ class BehaviourDiversityCounter:
 
     @staticmethod
     def _novelty(psi, kappa):
-        """Def. bnovelty on ``psi``, the b x b matrix of psi_M over b >= 2
+        """Def. 4.7 on ``psi``, the b x b matrix of psi_M over b >= 2
         distinct behaviours."""
         psi = psi.copy()
         # A behaviour is not its own neighbour; inf keeps the diagonal out of
@@ -157,32 +153,22 @@ class BehaviourDiversityCounter:
     # Selection: extract_lambda(M, Psi_C, k) of Alg. 1
     # ------------------------------------------------------------------
 
-    def extract(self, plans, k, indicator='bcoverage', kappa=DEFAULT_KAPPA):
-        """Select k plans from the candidate pool for the chosen indicator.
-
+    def extract(self, plans, k, indicator='bcoverage'):
+        """Select k plans from the candidate pool for the chosen indicator:
         ``'bcoverage'`` is Alg. 2 (extract_B-Coverage) and ``'bmaxsum'`` is
-        Alg. 3 (extract_B-MaxSum). The paper states no selection function for
-        B-MaxMin and B-Novelty; ``'bmaxmin'`` and ``'bnovelty'`` run Alg. 3
-        with the sum replaced by that indicator.
+        Alg. 3 (extract_B-MaxSum). The paper gives no selection function for
+        B-MaxMin or B-Novelty, so neither has one here.
 
-        Every rule follows Section 4.1 in letting the cheapest plan of the pool
-        stand for a behaviour, and the final lines of Algs. 2 and 3 in filling
-        any slots left once every behaviour is held with the cheapest remaining
-        plans. Ties fall to the earliest plan in pool order.
-
-        k plans come back whenever the pool holds that many, however the
-        indicator moves across the steps -- B-MaxMin can only fall as the
-        selection grows, a minimum over pairs never rising when a pair is
-        added. The rule returns the k plans the greedy selects rather than
-        truncating to the best-scoring prefix: the indicator is to certify a
-        set of the requested size, not to choose that size.
+        Both rules follow Section 4.1 in letting the cheapest plan of the pool
+        stand for a behaviour, and their final lines in filling any slots left
+        once every behaviour is held with the cheapest remaining plans. Ties
+        fall to the earliest plan in pool order. k plans come back whenever
+        the pool holds that many.
         """
         plans = list(plans)
         selections = {
             'bcoverage': self._extract_bcoverage,
-            'bmaxsum':   partial(self._extract_greedy, gain=self._gain_aggregate(np.sum)),
-            'bmaxmin':   partial(self._extract_greedy, gain=self._gain_aggregate(np.min)),
-            'bnovelty':  partial(self._extract_greedy, gain=self._gain_novelty(kappa)),
+            'bmaxsum':   self._extract_bmaxsum,
         }
         if indicator not in selections:
             raise ValueError(f"unknown indicator '{indicator}'; valid indicators: {sorted(selections)}")
@@ -202,22 +188,17 @@ class BehaviourDiversityCounter:
         cheapest = self._cheapest_per_behaviour(plans)
         return self._fill(plans, list(cheapest.values())[:k], k)
 
-    def _extract_greedy(self, plans, k, *, gain):
-        """Alg. 3 (``gain`` scoring the sum): open on the farthest pair, keeping
-        the cheapest plan of each of its two behaviours; while a behaviour of
-        the pool is unheld, add the cheapest plan of the unheld behaviour that
-        maximises the indicator over the combined set; then fill with the
-        cheapest remaining plans.
+    def _extract_bmaxsum(self, plans, k):
+        """Alg. 3: open on the farthest pair, keeping the cheapest plan of each
+        of its two behaviours; while a behaviour of the pool is unheld, add
+        the cheapest plan of the unheld behaviour that maximises B-MaxSum over
+        the combined set; then fill with the cheapest remaining plans.
 
         The greedy runs over the pool's distinct behaviours: psi_M reads a plan
         only through its behaviour, so the farthest pair of plans is a pair of
-        their behaviours, and a held behaviour adds nothing to any indicator.
-        ``gain(psi, held, unheld)`` scores each unheld behaviour against the
-        held ones, on ``psi``, psi_M over the distinct behaviours.
-
-        B-MaxMin and B-Novelty are not monotone, so the fresh behaviour is
-        taken even when it lowers the value; the indicator reported for the
-        returned set makes that fall visible.
+        their behaviours, and a held behaviour adds nothing to the sum. A
+        candidate's gain is the sum of its dissimilarities to the held
+        behaviours, B-MaxSum of the combined set less the term common to all.
         """
         if k < 2:
             return self._fill(plans, [], k)
@@ -233,27 +214,10 @@ class BehaviourDiversityCounter:
             held = [0]
         unheld = np.setdiff1d(np.arange(len(psi)), held)
         while len(held) < k and unheld.size:
-            position = best_index(gain(psi, np.array(held), unheld))
+            position = best_index(psi[np.ix_(unheld, held)].sum(axis=1))
             held.append(int(unheld[position]))
             unheld = np.delete(unheld, position)
         return self._fill(plans, [cheapest[b] for b in held], k)
-
-    @staticmethod
-    def _gain_aggregate(aggregate):
-        """B-MaxSum (``np.sum``) or B-MaxMin (``np.min``) of the combined set,
-        up to a term common to every candidate: the aggregate of each unheld
-        behaviour's dissimilarities to the held ones."""
-        def gain(psi, held, unheld):
-            return aggregate(psi[np.ix_(unheld, held)], axis=1)
-        return gain
-
-    @classmethod
-    def _gain_novelty(cls, kappa):
-        """B-Novelty of the held behaviours plus each unheld one in turn."""
-        def gain(psi, held, unheld):
-            return [cls._novelty(psi[np.ix_(np.append(held, b), np.append(held, b))], kappa)
-                    for b in unheld.tolist()]
-        return gain
 
     def _cheapest_per_behaviour(self, plans):
         """``{behaviour: index of its cheapest plan}``, the representative of
