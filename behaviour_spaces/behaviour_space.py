@@ -1,19 +1,15 @@
-import math
-
 import numpy as np
-
-from functools import partial
 
 from unified_planning.shortcuts import SequentialSimulator
 
-from behaviour_diversity_counter.simulation import InapplicablePlanError, simulate
-from behaviour_diversity_counter.dimensions.goal_predicate_ordering import GoalPredicatesOrderingDimension
-from behaviour_diversity_counter.dimensions.cost_bound_makespan_optimal import MakespanOptimalCostDimension
-from behaviour_diversity_counter.dimensions.resources import ResourceCountDimension, ResourceUsedDimension
-from behaviour_diversity_counter.dimensions.cost_bin import CostBinDimension
-from behaviour_diversity_counter.dimensions.utility_value import UtilityValueDimension
-from behaviour_diversity_counter.dimensions.functions import NumericFunctionDimension
-from behaviour_diversity_counter.dimensions.stability import StabilityDimension
+from behaviour_spaces.simulation import InapplicablePlanError, simulate
+from behaviour_spaces.dimensions.goal_predicate_ordering import GoalPredicatesOrderingDimension
+from behaviour_spaces.dimensions.cost_bound_makespan_optimal import MakespanOptimalCostDimension
+from behaviour_spaces.dimensions.resources import ResourceCountDimension, ResourceUsedDimension
+from behaviour_spaces.dimensions.cost_bin import CostBinDimension
+from behaviour_spaces.dimensions.utility_value import UtilityValueDimension
+from behaviour_spaces.dimensions.functions import NumericFunctionDimension
+from behaviour_spaces.dimensions.stability import StabilityDimension
 
 dimensions_map = {
     'go': GoalPredicatesOrderingDimension,
@@ -26,8 +22,9 @@ dimensions_map = {
     'stability': StabilityDimension,
 }
 
-#: The neighbourhood size kappa of B-Novelty (Def. bnovelty) when the caller
-#: names none. The paper fixes no value and evaluates kappa in {1, 2, 3}.
+#: The neighbourhood size kappa of B-Novelty (Def. 4.7) when the caller names
+#: none. The paper fixes no value: its examples use kappa = 1 and its results
+#: hold for every kappa >= 1.
 #:
 #: Novelty search takes 15 (Lehman and Stanley) and NSLC 20, but those count
 #: neighbours in a population and archive of thousands, where 15 is a genuinely
@@ -63,7 +60,7 @@ def best_index(scores):
     return int(np.argmax(np.round(scores, TIE_DECIMALS)))
 
 
-class BehaviourDiversityCounter:
+class BehaviourSpace:
     """A diversity model over one task, and the paper's four indicators on it.
 
     ``dimensions`` is an iterable of ``(key, addinfo)`` pairs, one feature
@@ -81,8 +78,8 @@ class BehaviourDiversityCounter:
 
     def __init__(self, task, dimensions, trace_cache=None):
         """``trace_cache`` is an optional ``{id(plan): (states, cost)}`` mapping
-        shared between counters over the same task: a plan is simulated by
-        whichever counter meets it first and replayed by none of the others.
+        shared between behaviour spaces over the same task: a plan is simulated by
+        whichever one meets it first and replayed by none of the others.
         The caller keeps the plans alive, as the mapping is keyed by identity.
         """
         dimensions = list(dimensions)
@@ -98,7 +95,7 @@ class BehaviourDiversityCounter:
         self._dissimilarity_cache = {}
         
     # ------------------------------------------------------------------
-    # Indicators (Def. bc, Def. maxsum, Def. bmaxmin, Def. bnovelty)
+    # Indicators (Defs. 4.4 to 4.7)
     # ------------------------------------------------------------------
 
     def behaviours(self, plans):
@@ -137,7 +134,7 @@ class BehaviourDiversityCounter:
 
     @staticmethod
     def _novelty(psi, kappa):
-        """Def. bnovelty on ``psi``, the b x b matrix of psi_M over b >= 2
+        """Def. 4.7 on ``psi``, the b x b matrix of psi_M over b >= 2
         distinct behaviours."""
         psi = psi.copy()
         # A behaviour is not its own neighbour; inf keeps the diagonal out of
@@ -153,133 +150,96 @@ class BehaviourDiversityCounter:
         return self._dissimilarity_matrix(unique)[np.triu_indices(len(unique), k=1)]
 
     # ------------------------------------------------------------------
-    # Selection: extract_lambda(M, C, k) of Alg. two-phase
+    # Selection: extract_lambda(M, Psi_C, k) of Alg. 1
     # ------------------------------------------------------------------
 
-    def extract(self, plans, k, indicator='bcoverage', kappa=DEFAULT_KAPPA):
-        """Select k plans from the candidate pool for the chosen indicator.
+    def extract(self, plans, k, indicator='bcoverage'):
+        """Select k plans from the candidate pool for the chosen indicator:
+        ``'bcoverage'`` is Alg. 2 (extract_B-Coverage) and ``'bmaxsum'`` is
+        Alg. 3 (extract_B-MaxSum). The paper gives no selection function for
+        B-MaxMin or B-Novelty, so neither has one here.
 
-        k plans come back whenever the pool holds that many, however the
-        indicator moves across the steps -- B-MaxMin can only fall as the
-        selection grows, a minimum over pairs never rising when a pair is
-        added. The paper returns the k plans the greedy selects rather than
-        truncating to the best-scoring prefix: the indicator is to certify a
-        set of the requested size, not to choose that size.
+        Both rules follow Section 4.1 in letting the cheapest plan of the pool
+        stand for a behaviour, and their final lines in filling any slots left
+        once every behaviour is held with the cheapest remaining plans. Ties
+        fall to the earliest plan in pool order. k plans come back whenever
+        the pool holds that many.
         """
         plans = list(plans)
         selections = {
             'bcoverage': self._extract_bcoverage,
-            'bmaxsum':   partial(self._extract_greedy, aggregate=np.sum),
-            'bmaxmin':   partial(self._extract_greedy, aggregate=np.min),
-            'bnovelty':  partial(self._extract_bnovelty, kappa=kappa),
+            'bmaxsum':   self._extract_bmaxsum,
         }
         if indicator not in selections:
             raise ValueError(f"unknown indicator '{indicator}'; valid indicators: {sorted(selections)}")
+        if k <= 0 or not plans:
+            return []
         # Every plan of the pool gets its `behaviour` attribute, whichever rule
         # runs and whichever early return it takes.
         self._plan_behaviours(plans)
         return selections[indicator](plans, k)
 
     def _extract_bcoverage(self, plans, k):
-        """Alg. extract-bc: one plan per behaviour, the cheapest exhibiting it,
-        then fill.
-
-        A pass over the pool that keeps, for each behaviour, the cheapest plan
-        exhibiting it, as MAP-Elites retains the best solution per cell; ties
-        fall to the earliest plan. No dissimilarity is read, so this never
-        builds the matrix the other three rules open on. Behaviours are taken
-        in first-occurrence order, and once every behaviour is held the
-        remaining slots are filled in pool order.
+        """Alg. 2: while a behaviour of the pool is unheld and fewer than k
+        plans are held, add the cheapest plan of an unheld behaviour, taking
+        the behaviours in the order the pool first exhibits them; then fill
+        with the cheapest remaining plans. No dissimilarity is read.
         """
-        if k <= 0 or not plans:
-            return []
+        cheapest = self._cheapest_per_behaviour(plans)
+        return self._fill(plans, list(cheapest.values())[:k], k)
 
-        cheapest = {}   # behaviour -> index of its cheapest plan, in first-occurrence order
+    def _extract_bmaxsum(self, plans, k):
+        """Alg. 3: open on the farthest pair, keeping the cheapest plan of each
+        of its two behaviours; while a behaviour of the pool is unheld, add
+        the cheapest plan of the unheld behaviour that maximises B-MaxSum over
+        the combined set; then fill with the cheapest remaining plans.
+
+        The greedy runs over the pool's distinct behaviours: psi_M reads a plan
+        only through its behaviour, so the farthest pair of plans is a pair of
+        their behaviours, and a held behaviour adds nothing to the sum. A
+        candidate's gain is the sum of its dissimilarities to the held
+        behaviours, B-MaxSum of the combined set less the term common to all.
+        """
+        if k < 2:
+            return self._fill(plans, [], k)
+        cheapest = list(self._cheapest_per_behaviour(plans).values())
+        psi = self._dissimilarity_matrix(self._unique_behaviours(plans))
+        # The farthest pair (line 1), ties to the earliest; under one
+        # behaviour the "pair" is that behaviour alone (line 2).
+        rows, cols = np.triu_indices(len(psi), k=1)
+        if rows.size:
+            best = best_index(psi[rows, cols])
+            held = [int(rows[best]), int(cols[best])]
+        else:
+            held = [0]
+        unheld = np.setdiff1d(np.arange(len(psi)), held)
+        while len(held) < k and unheld.size:
+            position = best_index(psi[np.ix_(unheld, held)].sum(axis=1))
+            held.append(int(unheld[position]))
+            unheld = np.delete(unheld, position)
+        return self._fill(plans, [cheapest[b] for b in held], k)
+
+    def _cheapest_per_behaviour(self, plans):
+        """``{behaviour: index of its cheapest plan}``, the representative of
+        Section 4.1, as MAP-Elites retains the best solution per cell. Keys
+        come in the order the pool first exhibits each behaviour, matching the
+        behaviour codes of ``_unique_behaviours``; ties fall to the earliest plan.
+        """
+        cheapest = {}
         costs = self._costs_of(plans)
         for idx, (behaviour, cost) in enumerate(zip(self._plan_behaviours(plans), costs)):
             if behaviour not in cheapest or cost < costs[cheapest[behaviour]]:
                 cheapest[behaviour] = idx
-        covered = np.fromiter(cheapest.values(), dtype=np.intp, count=len(cheapest))[:k]
+        return cheapest
 
-        # A repeat leaves the count untouched, so once the behaviours run out
-        # the tail is padded in plan-index order, as the greedy rules pad theirs.
-        rest = np.setdiff1d(np.arange(len(plans)), covered)
-        return [plans[idx] for idx in np.concatenate([covered, rest])[:k]]
-
-    def _extract_greedy(self, plans, k, *, aggregate):
-        """Alg. extract-bmaxsum (``aggregate=np.sum``, the greedy of Katz et
-        al. 2020) and Alg. extract-bmaxmin (``np.min``, the farthest-first of
-        Ravi et al. 1994): open on the farthest pair, then add the candidate
-        whose dissimilarities to the selection aggregate highest.
-
-        The seed needs no split: over two behaviours there is one pair, so sum
-        and min are the same number and the farthest pair opens both.
-        """
-        if k < 2 or len(plans) < 2:
-            return plans[:max(k, 0)]              # every such set scores 0
-
-        matrix, codes = self._plan_dissimilarity_matrix(plans)
-        selected, candidates = self._farthest_pair(matrix)
-
-        while len(selected) < k and len(candidates):
-            # A held behaviour leaves the indicator where it stands (its gain
-            # is 0 under the sum and 0 under the min), so candidates are ranked
-            # among the fresh behaviours until none remains, then padded in
-            # plan order.
-            scores = aggregate(matrix[np.ix_(candidates, selected)], axis=1)
-            fresh = ~np.isin(codes[candidates], codes[selected])
-            scores = np.where(fresh, scores, -np.inf) if fresh.any() else np.zeros(len(candidates))
-            position = best_index(scores)
-            selected.append(int(candidates[position]))
-            candidates = np.delete(candidates, position)
-
-        return [plans[idx] for idx in selected]
-
-    def _extract_bnovelty(self, plans, k, kappa=DEFAULT_KAPPA):
-        """Alg. extract-bnov: open on the farthest pair; while a behaviour of
-        the pool is unheld, add the plan maximising B-Novelty over the
-        combined set, evaluated once per unheld behaviour; then fill.
-
-        B-Novelty is not monotone, so the fresh behaviour is taken even when
-        it lowers the value, as the paper's rule says; the indicator reported
-        for the returned set makes that fall visible.
-        """
-        if k < 2 or len(plans) < 2:
-            return plans[:max(k, 0)]              # every such set scores 0
-
-        matrix, codes = self._plan_dissimilarity_matrix(plans)
-        selected, candidates = self._farthest_pair(matrix)
-        # psi_M over the distinct behaviours, indexed by behaviour code: the
-        # first plan exhibiting each behaviour stands for it.
-        reps = np.unique(codes, return_index=True)[1]
-        psi = matrix[np.ix_(reps, reps)]
-
-        while len(selected) < k:
-            held   = np.unique(codes[selected])                    # B_M(selected)
-            unheld = np.setdiff1d(codes[candidates], held)         # B_M(pool) \ B_M(selected)
-            if not unheld.size:
-                break
-            value = {b: self._novelty(psi[np.ix_(np.append(held, b), np.append(held, b))], kappa)
-                     for b in unheld.tolist()}
-            # A candidate scores its behaviour's value; a held behaviour is out
-            # of the running. Ties fall to the lowest plan index.
-            scores = [value.get(code, -np.inf) for code in codes[candidates].tolist()]
-            position = best_index(scores)
-            selected.append(int(candidates[position]))
-            candidates = np.delete(candidates, position)
-
-        # Every behaviour held: fill the remaining slots in plan order.
-        selected += candidates[:k - len(selected)].tolist()
-        return [plans[idx] for idx in selected]
-
-    def _farthest_pair(self, matrix):
-        """The opening pair of the three greedy rules: two plans maximising
-        psi_M, ties to the earliest pair; the rest of the pool is the candidates."""
-        rows, cols = np.triu_indices(len(matrix), k=1)
-        best = best_index(matrix[rows, cols])
-        selected = [int(rows[best]), int(cols[best])]
-        candidates = np.setdiff1d(np.arange(len(matrix)), selected)
-        return selected, candidates
+    def _fill(self, plans, selected, k):
+        """The final loop of Algs. 2 and 3: pad ``selected`` (plan indices) to
+        k with the cheapest plans not yet held, ties to the earliest."""
+        costs = self._costs_of(plans)
+        held = set(selected)
+        rest = sorted((idx for idx in range(len(plans)) if idx not in held),
+                      key=lambda idx: (costs[idx], idx))
+        return [plans[idx] for idx in (list(selected) + rest)[:k]]
 
     # ------------------------------------------------------------------
     # Behaviours, costs and dissimilarities
@@ -348,12 +308,3 @@ class BehaviourDiversityCounter:
         # Out-of-place: `compact += compact.T` reads cells the same statement
         # is writing.
         return compact + compact.T
-
-    def _plan_dissimilarity_matrix(self, plans):
-        """psi_M over the plans of the pool, n x n, with each plan's behaviour
-        code so the greedy rules can tell a held behaviour from a fresh one."""
-        behaviours = self._plan_behaviours(plans)
-        unique     = list(dict.fromkeys(behaviours))
-        code_of    = {behaviour: code for code, behaviour in enumerate(unique)}
-        codes      = np.fromiter(map(code_of.get, behaviours), dtype=np.intp, count=len(behaviours))
-        return self._dissimilarity_matrix(unique)[np.ix_(codes, codes)], codes

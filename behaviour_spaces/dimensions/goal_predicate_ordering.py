@@ -1,6 +1,6 @@
 from collections import defaultdict
 
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension, options
+from behaviour_spaces.dimensions.base import BehaviourDimension, options
 
 
 class GoalPredicatesOrderingDimension(BehaviourDimension):

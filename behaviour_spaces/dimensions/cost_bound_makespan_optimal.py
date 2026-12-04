@@ -1,7 +1,7 @@
 from fractions import Fraction
 
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension
-from behaviour_diversity_counter.simulation import plan_cost
+from behaviour_spaces.dimensions.base import BehaviourDimension
+from behaviour_spaces.simulation import plan_cost
 
 
 class MakespanOptimalCostDimension(BehaviourDimension):
@@ -14,7 +14,7 @@ class MakespanOptimalCostDimension(BehaviourDimension):
         super().__init__(task, 'cb', addinfo)
 
     def extract(self, plan):
-        # The counter attaches the cost it accumulated while simulating; a
+        # The behaviour space attaches the cost it accumulated while simulating; a
         # dimension used on its own replays the plan to get it.
         cost = getattr(plan, 'cost', None)
         if cost is None:

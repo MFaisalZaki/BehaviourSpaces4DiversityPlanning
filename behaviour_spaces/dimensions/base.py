@@ -26,7 +26,7 @@ class BehaviourDimension:
     """One feature ``<Delta, extract, psi>`` of the paper's Def. feature:
     the values a plan can take on the dimension (``domain``), the extracting
     function (``extract``), and the dissimilarity ``psi`` on those values,
-    in ``[0, 1]`` (``dissimilarity``). The counter averages the dimensions'
+    in ``[0, 1]`` (``dissimilarity``). The behaviour space averages the dimensions'
     dissimilarities into ``psi_M``.
     """
 

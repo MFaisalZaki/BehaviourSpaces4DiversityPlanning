@@ -1,12 +1,12 @@
 [tool.poetry]
-name = "behaviour-diversity-counter"
+name = "behaviour-spaces"
 version = "0.2.0"
-description = "Behaviour diversity counter aimed at unified planning interface"
+description = "Behaviour spaces: a feature-based representation of diversity for automated planning, on the unified-planning interface"
 authors = ["MFaisalZaki <mustafa.faisal.eng@gmail.com>"]
 license = "MIT"
 readme = "README.md"
 packages = [
-    { include = "behaviour_diversity_counter" },
+    { include = "behaviour_spaces" },
 ]
 
 [tool.poetry.dependencies]

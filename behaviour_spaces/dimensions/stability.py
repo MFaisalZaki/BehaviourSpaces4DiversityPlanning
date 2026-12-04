@@ -1,4 +1,4 @@
-from behaviour_diversity_counter.dimensions.base import BehaviourDimension
+from behaviour_spaces.dimensions.base import BehaviourDimension
 
 #: Joins the action strings inside the token. ' $$ ' separates dimensions, so
 #: it cannot also separate actions within this one.
@@ -10,11 +10,12 @@ class StabilityDimension(BehaviourDimension):
     extracting function reads a plan's set of actions, its dimension is the
     set of such sets, and its dissimilarity is the stability distance of
     Srivastava et al. (2007), one minus the Jaccard measure of two action
-    sets. It is definite on action sets, as Def. feature requires, so two
-    plans are twins under it exactly when they have the same action set; it
-    is not a metric-based model in the paper's sense, since two orderings of
-    one action set are at distance zero. B-MaxSum selection under it is the
-    post-hoc selection of Katz and Sohrabi (2020).
+    sets. It is definite on action sets, as Def. 3.3 requires, so two
+    plans share a behaviour exactly when they have the same action set. It
+    is a metric-based model (Def. 3.5) but not a plan-level one (Appendix
+    A.7): two orderings of one action set are at distance zero. B-MaxSum
+    selection under it is the run of Section 5.2, after the post-hoc
+    selection of Katz and Sohrabi (2020).
     """
 
     def __init__(self, task, addinfo=None):
