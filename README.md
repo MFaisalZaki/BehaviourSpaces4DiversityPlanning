@@ -148,7 +148,7 @@ identity. Pairwise dissimilarities are memoised on the unordered pair.
 | `go` | `None`, or `{'max-goals': m}` | `go:delivered(l1)->delivered(l2)` |
 | `cb` | `None` | `cb:4` |
 | `cbin` | `{'optimal-cost': c, 'q': 2.0, 'width': 0.1}` | `cbin:3` |
-| `rc` | `{'resources': [declaration strings]}` | `rc:2` |
+| `rc` | `{'resources': [declaration strings], 'min-count': 0}` | `rc:2` |
 | `ru` | `{'resources': [declaration strings]}` | `ru:tr1,tr2` |
 | `uv` | `{'utility-goals': {expr: value}}` | `utility_value:8 -- delivered(l1)=5,delivered(l2)=3` |
 | `fn` | `{'functions': [declaration strings]}` | `fn:fuel=8` |
@@ -168,6 +168,9 @@ first bin and ratios at or above `q` in the last. `q` defaults to `1.0`, one bin
 
 **`rc` and `ru`, resources.** Both look at which declared objects appear as action
 parameters. `rc` is how many of them the plan uses at all; `ru` is the set it uses.
+`min-count` (default `0`) is the fewest declared resources a plan can use, so the `rc`
+dimension is `{min-count, ..., N}` for `N` declared resources. The paper's rover feature
+f1 is `rc` over the rovers with `min-count` 1.
 
 **`uv`, utility value.** Which utility goals were ever true along the trace, with their
 values and total. Keys are goal expressions, not strings.
@@ -222,7 +225,7 @@ two behaviour strings:
 | `go` | Hamming distance over the two orderings, divided by the number of goals |
 | `cb` | `|c - c'| / max(c, c')` over the two costs |
 | `cbin` | `|i - i'| / (bins - 1)` over the two bin indices; `0` with one bin |
-| `rc` | `|c - c'| / (c + c')` over the two counts; `0` when both are `0` |
+| `rc` | `|c - c'| / (N - min-count)`, the difference over the largest possible difference |
 | `ru` | Jaccard distance, `1 - |A ∩ B| / |A ∪ B|`, over the used sets |
 | `uv` | weighted Jaccard distance over the achieved utilities, `1 - Σ min(u, u') / Σ max(u, u')` |
 | `fn` | per function `|i - i'| / (bins - 1)`, averaged over the declared functions |
@@ -238,17 +241,19 @@ Selects `k` plans from the pool for the chosen indicator, one of `'bcoverage'`,
 `'bmaxsum'`, `'bmaxmin'` or `'bnovelty'`. `k` plans come back whenever the pool holds that
 many.
 
-- `'bcoverage'` takes one plan per behaviour, the cheapest in the pool exhibiting it, in
-  the order the behaviours first appear. Once every behaviour is covered the remaining
-  slots are filled in pool order. It reads no dissimilarity.
-- `'bmaxsum'` and `'bmaxmin'` open on the two plans farthest apart, then repeatedly add
-  the candidate whose dissimilarities to the selection sum highest (`'bmaxsum'`) or whose
-  smallest dissimilarity to the selection is largest (`'bmaxmin'`).
-- `'bnovelty'` opens on the farthest pair, then repeatedly adds the plan maximising
-  B-Novelty over the selection plus that plan.
+- `'bcoverage'` (the paper's Algorithm 2) takes one plan per behaviour, in the order the
+  behaviours first appear. It reads no dissimilarity.
+- `'bmaxsum'` (Algorithm 3) opens on the two behaviours farthest apart, then repeatedly
+  adds the behaviour whose dissimilarities to the selection sum highest.
+- `'bmaxmin'` and `'bnovelty'` run Algorithm 3 with B-MaxMin or B-Novelty in place of the
+  sum: the behaviour whose smallest dissimilarity to the selection is largest, or the one
+  maximising B-Novelty over the selection plus it. The paper gives no selection function
+  for these two.
 
-Under every rule, candidates are ranked among the plans whose behaviour is new to the
-selection, and a repeated behaviour is taken only once no fresh one remains. B-MaxMin and
+Under every rule a behaviour is represented by the cheapest plan in the pool exhibiting
+it, and only behaviours new to the selection are ranked. Once every behaviour is held,
+the remaining slots are filled with the cheapest remaining plans, as in the last lines
+of Algorithms 2 and 3. B-MaxMin and
 B-Novelty are not monotone: adding a plan can lower them. The selection still returns
 the `k` plans the greedy picks, and the indicator reported for the returned set shows any
 fall.
